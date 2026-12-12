@@ -49,8 +49,12 @@ pub fn lower_for_object(mir: &Mir, prog: &mut Program) -> Result<Mir> {
                 out.call(base, 1)?;
                 out.recip(Reg::Ret, Reg::Ret);
             }
-            // `code.rs` returns 0.0
-            "arg" => out.xor(Reg::Ret, Reg::Ret, Reg::Ret),
+            // `code.rs`: atan2(0.0, x) (π for x < 0 and -0.0, NaN for NaN; 0.0 before 2.29.5)
+            "arg" => {
+                out.fmov(Reg::Right, Reg::Ret);
+                out.xor(Reg::Ret, Reg::Ret, Reg::Ret);
+                out.call("atan2", 2)?;
+            }
             // x == 0 ? 1.0 : sin(x) / x, the select as r ^ ((r ^ 1) & m)
             "sinc" => {
                 let s = *slot.get_or_insert_with(|| {

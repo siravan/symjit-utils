@@ -45,6 +45,7 @@ double __sj_cbrt(double x) { return cbrt(x); }
 double __sj_exp(double x) { return exp(x); }
 double __sj_ln(double x) { return log(x); }
 double __sj_log(double x) { return log10(x); }
+double __sj_log10(double x) { return log10(x); }
 double __sj_expm1(double x) { return expm1(x); }
 double __sj_log1p(double x) { return log1p(x); }
 double __sj_exp2(double x) { return exp2(x); }
@@ -90,4 +91,5 @@ double __sj_Chi(double x)
 
 double __sj_power(double x, double y) { return pow(x, y); }
 double __sj_atan2(double x, double y) { return atan2(x, y); }
-double __sj_arg(double x) { return 0.0; }
+/* code.rs: atan2(0.0, x), π for x < 0 and -0.0 (2.29.5; 0.0 before) */
+double __sj_arg(double x) { return atan2(0.0, x); }

@@ -123,18 +123,27 @@ pub fn decoder(arch: &str) -> Result<Box<dyn Decoder>> {
 /// that the instruction references, jumps and calls excepted (they reference code: RISC-V calls
 /// the compress-mode bodies with `auipc` + `jalr`); the end if the code references no data. Checked
 /// against `@data` on 70 kernels of the three architectures (`plans/sjb2asm`). A constant that no
-/// instruction loads, at the start of the data area, would be decoded as code; symjit emits none.
+/// instruction loads, at the start of the data area, would be decoded as code; symjit emits none,
+/// except the zeros that align the constants of an AArch64 SIMD kernel to 16 bytes (symjit 2.29.5,
+/// constants through a base register): on AArch64 and RISC-V, where a zero word is not an
+/// instruction symjit emits (`udf #0`, illegal), the zero words before the first constant are data.
 pub fn data_start(arch: &str, code: &[u8]) -> Result<usize> {
     const JUMPS: &[&str] = &["jal", "jalr", "j", "b", "bl", "jmp", "call"];
     let items = decoder(arch)?.decode(code);
     let jump =
         |i: &Item| matches!(i.pieces.first(), Some(Piece::Text(t)) if JUMPS.contains(&t.as_str()));
-    Ok(items
+    let mut start = items
         .iter()
         .filter(|i| !jump(i))
         .filter_map(|i| i.refers.filter(|r| *r > i.pc && *r < code.len()))
         .min()
-        .unwrap_or(code.len()))
+        .unwrap_or(code.len());
+    if matches!(arch, "aarch64" | "riscv64") {
+        while start >= 4 && start % 4 == 0 && code[start - 4..start] == [0; 4] {
+            start -= 4;
+        }
+    }
+    Ok(start)
 }
 
 /// whether a data label holds an address (the function table) rather than a double

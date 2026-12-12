@@ -702,7 +702,7 @@ fn real_c(name: &str) -> String {
         "sech" => "1/cosh".into(),
         "coth" => "1/tanh".into(),
         "sinc" => "sin(x)/x".into(),
-        "arg" => "none needed (0)".into(),
+        "arg" => "atan2(0, x)".into(),
         _ => "- (not in object files)".into(),
     }
 }

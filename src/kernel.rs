@@ -686,8 +686,8 @@ impl<'k> Real<'k> {
 
     real_unary_domain! {
         ln => "ln",
-        // symjit 2.27's `log` is the decimal logarithm (the development line's `log10`)
-        log10 => "log",
+        // symjit's `log10` (2.29.5; through the Composer, `log` is the natural logarithm)
+        log10 => "log10",
         log2 => "log2",
         ln_1p => "log1p",
         asin => "arcsin",

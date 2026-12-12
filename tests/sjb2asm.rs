@@ -327,8 +327,12 @@ fn arm_kernels() {
         },
     )
     .unwrap();
-    assert!(listing.contains("\tadrp x0, .L_const_0_\n"), "{listing}");
-    assert!(listing.contains(", #:lo12:.L_const_0_]"), "{listing}");
+    // the constants' base register (symjit 2.29.5: x25, then `ldr dN, [x25, #ofs]`)
+    assert!(listing.contains("\tadrp x25, .L_const_0_\n"), "{listing}");
+    assert!(
+        listing.contains("\tadd x25, x25, #:lo12:.L_const_0_"),
+        "{listing}"
+    );
     assert!(listing.contains("// .L_const_0_ = 7.5"), "{listing}");
     assert_eq!(check_kernels(app, "aarch64", "real", true), 2);
     assert_eq!(

@@ -125,7 +125,8 @@ symjit's error.
 the MIR:
 * `symjit` is how symjit links the function: real or complex, and its number of arguments.
 * `C library (sjb2obj)` is the function of the C math library an object file written by `sjb2obj`
-  calls. In symjit 2.27 `log` is the decimal logarithm (C's `log10`) and `ln` the natural one. Real
+  calls. `log10` is the decimal logarithm (C's `log10`; also `log` in SymPy models and files of
+  symjit before 2.29.5, where the Composer's `log` became `ln`) and `ln` the natural one. Real
   models get C99's `<complex.h>` functions only when complex (`csin`, `cpow`, ...). Functions C
   lacks are composed of others (`1/sin` for `csc`, `cpow(z, 1/3)` for a complex `cbrt`).
 * A function marked `- (not in object files)` makes `sjb2obj` reject the file.

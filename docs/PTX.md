@@ -167,11 +167,12 @@ functions, and symjit's functions on top of them (`src/ptx/libm/`, see its READM
 `.func`s called with `call.uni`. A module contains each function it needs once, with its
 dependencies (e.g. `sin`'s argument reduction).
 
-* **Real functions:** all of symjit's, with symjit's definitions. `log` is the decimal logarithm,
-  `ln` the natural one, `csc` is `1/sin`, `sinc(0) = 1`, `arg` of a real is 0. Si, Ci, Shi and Chi are
+* **Real functions:** all of symjit's, with symjit's definitions. `log10` (and `log`) is the decimal
+  logarithm, `ln` the natural one, `csc` is `1/sin`, `sinc(0) = 1`, `arg` of a real is `atan2(0, x)`
+  (π for negative x and -0; 0 before symjit 2.29.5). Si, Ci, Shi and Chi are
   Cephes' (as in symjit).
 * **Complex functions:** num_complex's formulas, as the JIT's, on musl's real functions. A complex
-  `log` is the natural logarithm, as in symjit.
+  `log` is the natural logarithm, as in symjit; `log10` is `ln(z) / ln 10`.
 * **Not supported:** `random`.
 
 The GPU computes the same bits as this C does on x86-64. It differs from the JIT, which uses glibc

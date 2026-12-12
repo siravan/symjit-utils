@@ -176,7 +176,8 @@ fn info_reports_the_kernels() {
         "3: 1 plain (.symjit), 2 plane (.plane.symjit)"
     );
     assert!(field(&report, "distinct").starts_with("2 ("), "{}", report);
-    assert_eq!(field(&report, "sjb version"), "4 (3)");
+    let version = format!("{} (3)", symjit::Application::SJB_VERSION);
+    assert_eq!(field(&report, "sjb version"), version);
     assert_eq!(field(&report, "numbers"), "complex (2), real (1)");
     assert_eq!(field(&report, "opt level"), "2 (1), 3 (2)");
 

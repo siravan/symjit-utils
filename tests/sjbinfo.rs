@@ -162,13 +162,14 @@ fn real_model_matches_symjit() {
     }
     assert!(value(&r, "Compiled code", "fast").starts_with("none"));
 
-    // functions: symjit's `log` is the decimal logarithm, `ln` the natural one; C has no `csc`
+    // functions: `log10` is the decimal logarithm (`Expr`'s `log` is `log10` since 2.29.5), `ln`
+    // the natural one; C has no `csc`
     for (f, c) in [
         ("sin", "sin"),
         ("cos", "cos"),
         ("exp", "exp"),
         ("power", "pow"),
-        ("log", "log10"),
+        ("log10", "log10"),
         ("ln", "log"),
         ("csc", "1/sin"),
     ] {
@@ -271,6 +272,8 @@ fn loops_have_no_simd_kernel() {
     let d = dir("loops");
     let mut config = config(CompilerType::Native);
     config.set_symbolica(true);
+    // a loop: the indirect translator refuses it (a value read after the branch that writes it)
+    config.set_direct(true);
     let mut t = Translator::new(config);
     t.set_num_params(1);
     let one = t.append_constant(Complex::new(1.0, 0.0)).unwrap();

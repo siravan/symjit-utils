@@ -220,6 +220,12 @@ cplx __sj_cplx_cbrt(double re, double im) { return c_cbrt(C(re, im)); }
 cplx __sj_cplx_exp(double re, double im) { return c_exp(C(re, im)); }
 cplx __sj_cplx_ln(double re, double im) { return c_ln(C(re, im)); }
 cplx __sj_cplx_log(double re, double im) { return c_ln(C(re, im)); }
+/* num_complex: ln(z) / LN_10, each part divided by the real constant */
+cplx __sj_cplx_log10(double re, double im)
+{
+    cplx z = c_ln(C(re, im));
+    return C(z.re / 2.302585092994046, z.im / 2.302585092994046);
+}
 
 /* x^z: code.rs's `Complex::new(xr, xi).powc(*z)` */
 cplx __sj_cplx_power(double re, double im, double zre, double zim)

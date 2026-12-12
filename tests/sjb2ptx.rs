@@ -786,14 +786,14 @@ fn complex_models_match_the_jit() {
 const REAL_FUNCTIONS: [&str; 36] = [
     "sin", "cos", "tan", "csc", "sec", "cot", "sinc", "sinh", "cosh", "tanh", "csch", "sech",
     "coth", "arcsin", "arccos", "arctan", "arcsinh", "arccosh", "arctanh", "cbrt", "exp", "ln",
-    "log", "expm1", "log1p", "exp2", "log2", "erf", "erfc", "gamma", "loggamma", "Si", "Ci", "Shi",
-    "Chi", "arg",
+    "log10", "expm1", "log1p", "exp2", "log2", "erf", "erfc", "gamma", "loggamma", "Si", "Ci",
+    "Shi", "Chi", "arg",
 ];
 const BINARY_FUNCTIONS: [&str; 2] = ["power", "atan2"];
 const COMPLEX_FUNCTIONS: [&str; 24] = [
     "sin", "cos", "tan", "csc", "sec", "cot", "sinc", "sinh", "cosh", "tanh", "csch", "sech",
     "coth", "arcsin", "arccos", "arctan", "arcsinh", "arccosh", "arctanh", "cbrt", "exp", "ln",
-    "log", "arg",
+    "log10", "arg",
 ];
 
 /// Points for the math functions: all pairs of special and interesting values, then random

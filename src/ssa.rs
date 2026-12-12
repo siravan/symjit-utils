@@ -19,8 +19,8 @@
 // symjit's code generators and interpreter cannot run `Static` registers, so an `.ssa` file
 // cannot be loaded as an application: it has its own magic number. Its layout is that of a
 // `.sjb` (`Application::save`) otherwise:
-//   SSA_MAGIC, version (of the program and MIR formats, 4), flags (bit 0: the MIR is the
-//   lowered complex MIR), the program (`Program::save`), the MIR (`Mir::save`), the real
+//   SSA_MAGIC, version (of the program and MIR formats: symjit's `SJB_VERSION`; older ones are
+//   read too), flags (bit 0: the MIR is the lowered complex MIR), the program (`Program::save`), the MIR (`Mir::save`), the real
 //   locations of a complex model (as `.sjb` files hold them).
 
 use std::collections::HashSet;
@@ -36,7 +36,7 @@ use crate::sjb::SavedModel;
 /// The first word of an `.ssa` file (a `.sjb` starts with symjit's `Application` magic).
 pub const SSA_MAGIC: usize = 0x5353_4132_7469_6a73;
 /// The version of the program and MIR formats written (symjit's `Application::save`).
-const VERSION: usize = 4;
+const VERSION: usize = symjit::Application::SJB_VERSION;
 /// `flags`: the MIR is the lowered MIR of a complex model.
 const FLAG_LOWERED: usize = 1;
 

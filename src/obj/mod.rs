@@ -391,6 +391,7 @@ pub(crate) mod generator {
             "exp2" => "exp2",
             "ln" => "log",
             "log" => "log10",
+            "log10" => "log10",
             "log1p" => "log1p",
             "log2" => "log2",
             "cbrt" => "cbrt",
