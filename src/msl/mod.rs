@@ -359,6 +359,9 @@ impl MslGenerator {
                 self.count_gen = self.count_gen.max(n as u32 + 1);
                 format!("g{}", n)
             }
+            Reg::Raw(..) => {
+                panic!("a raw register: a machine register of symjit's own kernels (never saved)")
+            }
             Reg::Static(n) => {
                 self.count_static = self.count_static.max(n + 1);
                 format!("v{}", n)
@@ -372,6 +375,14 @@ impl MslGenerator {
             op,
             args.iter().map(|a| a.to_string()).collect(),
         ));
+    }
+
+    /// `less[0] < less[1] ? s1 : s2`
+    fn pick(&mut self, dst: Reg, s1: Reg, s2: Reg, less: [Reg; 2]) {
+        let (d, a, b) = (self.reg(dst), self.reg(s1), self.reg(s2));
+        let (x, y) = (self.reg(less[0]), self.reg(less[1]));
+        self.op("x1", Op::Cmp(Cmp::Lt), &[&x, &y]);
+        self.op(&d, Op::Select, &[&a, &b, "x1"]);
     }
 
     fn unary(&mut self, op: Op, dst: Reg, s1: Reg) {
@@ -1374,6 +1385,41 @@ impl Generator for MslGenerator {
     fn save_used_registers(&mut self, _used: &[Reg]) {}
 
     fn load_used_registers(&mut self, _used: &[Reg]) {}
+
+    // symjit's internal exponent-field operations, which no front end emits (2.31)
+    fn pow2i(&mut self, _dst: Reg, _s1: Reg) {
+        self.unsupported("the operation `pow2i`");
+    }
+
+    fn getexp(&mut self, _dst: Reg, _s1: Reg) {
+        self.unsupported("the operation `getexp`");
+    }
+
+    fn getmant(&mut self, _dst: Reg, _s1: Reg) {
+        self.unsupported("the operation `getmant`");
+    }
+
+    // x86's minsd and maxsd; not Metal's min and max, whose rules for a NaN and for zeros differ
+    fn min(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        self.pick(dst, s1, s2, [s1, s2]);
+    }
+
+    fn max(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        self.pick(dst, s1, s2, [s2, s1]);
+    }
+
+    // `cond` is a comparison's mask
+    fn select(&mut self, dst: Reg, cond: Reg, true_val: Reg, false_val: Reg) {
+        let (d, m) = (self.reg(dst), self.reg(cond));
+        let (t, f) = (self.reg(true_val), self.reg(false_val));
+        if t == f {
+            if d != t {
+                self.op(&d, Op::Mov, &[&t]);
+            }
+            return;
+        }
+        self.op(&d, Op::Select, &[&t, &f, &m]);
+    }
 
     // (true_val & mask) | (false_val & !mask), mask = Stack[idx]
     fn ifelse(&mut self, dst: Reg, true_val: Reg, false_val: Reg, idx: u32) {

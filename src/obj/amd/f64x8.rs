@@ -288,6 +288,27 @@ impl Amd {
         self.modrm_reg(reg, rm);
     }
 
+    pub fn vminqd(&mut self, reg: u8, vreg: u8, rm: u8) {
+        Prefix::new(reg, vreg, rm).evex(self);
+        self.append_byte(0x5d);
+        self.modrm_reg(reg, rm);
+    }
+
+    pub fn vmaxqd(&mut self, reg: u8, vreg: u8, rm: u8) {
+        Prefix::new(reg, vreg, rm).evex(self);
+        self.append_byte(0x5f);
+        self.modrm_reg(reg, rm);
+    }
+
+    /// Any bitwise function of three operands: bit `4 a + 2 b + c` of `table`, for the bits a of `reg`
+    /// (read, then written), b of `vreg` and c of `rm`.
+    pub fn vpternlogq(&mut self, reg: u8, vreg: u8, rm: u8, table: u8) {
+        Prefix::new(reg, vreg, rm).set_encoding(3).evex(self);
+        self.append_byte(0x25);
+        self.modrm_reg(reg, rm);
+        self.append_byte(table);
+    }
+
     pub fn vsubqd(&mut self, reg: u8, vreg: u8, rm: u8) {
         Prefix::new(reg, vreg, rm).evex(self);
         self.append_byte(0x5c);
@@ -364,6 +385,34 @@ impl Amd {
         Prefix::new(reg, vreg, 0).evex(self);
         self.append_byte(0x56);
         self.rip_relative(reg, label);
+    }
+
+    pub fn vaddqd_label(&mut self, reg: u8, vreg: u8, label: &str) {
+        Prefix::new(reg, vreg, 0).evex(self);
+        self.append_byte(0x58);
+        self.rip_relative(reg, label);
+    }
+
+    pub fn vsubqd_label(&mut self, reg: u8, vreg: u8, label: &str) {
+        Prefix::new(reg, vreg, 0).evex(self);
+        self.append_byte(0x5c);
+        self.rip_relative(reg, label);
+    }
+
+    /// vpsllq zmm(reg), zmm(rm), imm (the 64-bit lanes shifted left)
+    pub fn vpsllq_qd(&mut self, reg: u8, rm: u8, imm: u8) {
+        Prefix::new(6, reg, rm).evex(self);
+        self.append_byte(0x73);
+        self.modrm_reg(6, rm);
+        self.append_byte(imm);
+    }
+
+    /// vpsrlq zmm(reg), zmm(rm), imm (the 64-bit lanes shifted right, logical)
+    pub fn vpsrlq_qd(&mut self, reg: u8, rm: u8, imm: u8) {
+        Prefix::new(2, reg, rm).evex(self);
+        self.append_byte(0x73);
+        self.modrm_reg(2, rm);
+        self.append_byte(imm);
     }
 
     pub fn vxorqd(&mut self, reg: u8, vreg: u8, rm: u8) {

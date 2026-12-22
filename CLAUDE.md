@@ -16,7 +16,7 @@ plan in `plans/metal/PLAN.md`, in this repo, PR #18), and `pacman` (pyAmpliCol's
 (`../plans/` is `symjit-playground/plans` on the x86-64 machine; the macOS checkout has no
 `symjit-playground` around it, so those plans are only there.)
 It is its own
-Cargo workspace inside `symjit-playground/`, built on symjit **from git** since 2026-11-23 (siravan/symjit v229: 7df1960, 2.29.7, since
+Cargo workspace inside `symjit-playground/`, built on symjit **from git** since 2026-11-23 (siravan/symjit fbe9ab0, 2.31.2, since 2026-12-22; 7df1960, 2.29.7, from
 2026-12-13; 7faffdf (2.29.5) from 2026-12-11; 77b76fb before, for `MachineCode::labels` (2.29.2); back to crates.io once 2.29.5 is
 published), before that **from
 crates.io** (2.29.0 since 2026-11-21, 2.28.3 since 2026-10-31, 2.28.2 since 2026-10-28, 2.28.1 since 0.2.0,
@@ -58,7 +58,6 @@ cargo test --release                     # unit tests (wasm, linker, ptx: ptxas 
                                          # ~/pyamplicol-examples/pacman)
 cd tests/python && python -m unittest test_wasm test_obj test_ptx   # needs target/release/sjb2wasm, sjb2obj, sjb2ptx
 python3 src/wasm/gen_tests.py > src/wasm/tests.rs # regenerate the encoder tests (wat2wasm)
-python3 src/disasm/gen_tests.py riscv|arm|x86 ../stable > src/disasm/<arch>_tests.rs  # decoder tests
 ```
 
 The Python tests (`tests/python/sjb_util.py`) use `../stable/python` (or `$SYMJIT_PYTHON_PATH`; its
@@ -122,10 +121,8 @@ reports `ok`, so a green run there says nothing about the PTX backend.
   machine); C names from `obj::generator::{c_name, complex_c_name}` plus the composed ones;
   `info::Options { compile, constants }` (`--no-compile`, `-c`/`--constants`: the pool with uses
   counted in the MIR the kernels compile from).
-- `src/disasm/` + `src/asm.rs` (sjb2asm, `docs/ASM.md`, 2026-11-23): the decoders of symjit's `asm`
-  branch (96fbdb3, not merged into symjit), unchanged except `pub decoder`/`ARCHS`, `data_start` (the
-  data area of raw bytes: lowest forward reference, jumps and calls excepted; = `@data` on 70 probe
-  kernels, `../plans/sjb2asm/`) and `.L_at_` names for `Rel` targets (x86 `[rip+..]` without a label).
+- `src/asm.rs` (sjb2asm, `docs/ASM.md`): the decoders are symjit's (`symjit::disasm`, feature `disasm`, re-exported as
+  `symjit_utils::disasm`; a copy in `src/disasm/` until 2.31.2); `asm::listing_options` maps `Mode` to its options.
   `asm::load` writes `--arch` into `program.config.ty` of the JSON (a `.sjb` goes through
   `Application::sjb_mir_json`): `from_json` compiles for the file's `ty`, not the config passed.
   Labels from `MachineCode::labels` (symjit 2.29.2), bytes from `Compiled::dumps`. The function
@@ -296,6 +293,18 @@ reports `ok`, so a green run there says nothing about the PTX backend.
   [--simd|--simd512] [--metal] [--set KEY=VALUE] ARTIFACT [RECORDING.json]`, `recurrence-runner [-o DIR]
   [--sm LIST]`); exit status 1 on
   errors, 2 on usage errors.
+
+- symjit 2.31.2's MIR (`.sjb` 6, JSON 3; `tests/select.rs`): `Select`, `Min` and `Max` in every generator. `min` and `max`
+  are `a < b ? a : b` and `a > b ? a : b` everywhere (not `f64.min`, `min.f64` or Metal's `min`: a NaN and the sign of zero).
+  `Generator::select`'s default uses `Reg::Temp`, which may be an operand in lowered complex MIR, so each generator
+  has its own. `Reg::Raw(i)` (machine register i, a funclet's argument) is only in the MIR symjit lowers for its own
+  kernels (`promote` with `compress`): no file holds it (`Mir::validate`). The object generators take it, with
+  `save_args_from`; wasm, ptx and msl (no compression, no machine registers) panic and `to_ssa` refuses it. A MIR may
+  carry its own stack size (`Mir::count_stack`): use `Builder::stack_of(mir)`.
+  `obj::check_registers` refuses registers a generator cannot encode (symjit checks outside its generators: `Mir::check_gens`).
+- To update the copies in `src/obj/` to a new symjit: `git merge-file` per file with symjit's file at the old pin as the
+  base (rustfmt'd like the copy); the only conflicts at 2.31.2 were the label methods (`mark_data`, `take_labels`, ...),
+  which object mode leaves out.
 
 ## Things that bite
 

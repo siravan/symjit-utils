@@ -407,6 +407,9 @@ impl PtxGenerator {
                 self.count_gen = self.count_gen.max(n as u32 + 1);
                 format!("%g{}", n)
             }
+            Reg::Raw(..) => {
+                panic!("a raw register: a machine register of symjit's own kernels (never saved)")
+            }
             Reg::Static(n) => {
                 self.count_static = self.count_static.max(n + 1);
                 format!("%v{}", n)
@@ -512,6 +515,26 @@ impl PtxGenerator {
         let (d, a, b) = (self.reg(dst), self.reg(s1), self.reg(s2));
         self.emit(format!("setp.{}.f64 %p0, {}, {};", cmp, a, b));
         self.emit(format!("selp.b64 {}, -1, 0, %p0;", d));
+    }
+
+    /// `s1 <cmp> s2 ? s1 : s2`
+    fn pick(&mut self, dst: Reg, s1: Reg, s2: Reg, cmp: &str) {
+        let (d, a, b) = (self.reg(dst), self.reg(s1), self.reg(s2));
+        if a == b {
+            self.mov(d, a);
+            return;
+        }
+        self.emit(format!("setp.{}.f64 %p0, {}, {};", cmp, a, b));
+        self.emit("selp.b64 %x2, -1, 0, %p0;".into());
+        self.select_bits(&d, "%x2", &a, &b);
+    }
+
+    /// `d := (t & m) | (f & !m)`; `d` may be any of the others, which are not `%x0` or `%x1`
+    fn select_bits(&mut self, d: &str, m: &str, t: &str, f: &str) {
+        self.emit(format!("and.b64 %x0, {}, {};", t, m));
+        self.emit(format!("not.b64 %x1, {};", m));
+        self.emit(format!("and.b64 %x1, {}, %x1;", f));
+        self.emit(format!("or.b64 {}, %x0, %x1;", d));
     }
 
     /// `dst := ±(s1 * s2) ± s3` with one rounding (`fma.rn`), as x86's vfmadd/vfmsub/vfnmadd/
@@ -1582,6 +1605,39 @@ impl Generator for PtxGenerator {
 
     fn load_used_registers(&mut self, _used: &[Reg]) {}
 
+    // symjit's internal exponent-field operations, which no front end emits (2.31)
+    fn pow2i(&mut self, _dst: Reg, _s1: Reg) {
+        self.unsupported("the operation `pow2i`");
+    }
+
+    fn getexp(&mut self, _dst: Reg, _s1: Reg) {
+        self.unsupported("the operation `getexp`");
+    }
+
+    fn getmant(&mut self, _dst: Reg, _s1: Reg) {
+        self.unsupported("the operation `getmant`");
+    }
+
+    // x86's minsd and maxsd; not min.f64, whose rules for a NaN and for zeros differ
+    fn min(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        self.pick(dst, s1, s2, "lt");
+    }
+
+    fn max(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        self.pick(dst, s1, s2, "gt");
+    }
+
+    // `cond` is a comparison's mask
+    fn select(&mut self, dst: Reg, cond: Reg, true_val: Reg, false_val: Reg) {
+        let (d, m) = (self.reg(dst), self.reg(cond));
+        let (t, f) = (self.reg(true_val), self.reg(false_val));
+        if t == f {
+            self.mov(d, t);
+            return;
+        }
+        self.select_bits(&d, &m, &t, &f);
+    }
+
     // (true_val & mask) | (false_val & !mask), mask = Stack[idx] (a comparison result)
     fn ifelse(&mut self, dst: Reg, true_val: Reg, false_val: Reg, idx: u32) {
         let (d, t, f) = (self.reg(dst), self.reg(true_val), self.reg(false_val));
@@ -1590,9 +1646,6 @@ impl Generator for PtxGenerator {
             return;
         }
         let m = self.stack(idx);
-        self.emit(format!("and.b64 %x0, {}, {};", t, m));
-        self.emit(format!("not.b64 %x1, {};", m));
-        self.emit(format!("and.b64 %x1, {}, %x1;", f));
-        self.emit(format!("or.b64 {}, %x0, %x1;", d));
+        self.select_bits(&d, &m, &t, &f);
     }
 }

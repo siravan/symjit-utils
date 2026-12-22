@@ -440,6 +440,18 @@ impl Amd {
         self.modrm_reg(reg, rm);
     }
 
+    pub fn vminsd(&mut self, reg: u8, vreg: u8, rm: u8) {
+        self.vex_sd(reg, vreg, rm, 0);
+        self.append_byte(0x5d);
+        self.modrm_reg(reg, rm);
+    }
+
+    pub fn vmaxsd(&mut self, reg: u8, vreg: u8, rm: u8) {
+        self.vex_sd(reg, vreg, rm, 0);
+        self.append_byte(0x5f);
+        self.modrm_reg(reg, rm);
+    }
+
     pub fn vsubsd(&mut self, reg: u8, vreg: u8, rm: u8) {
         self.vex_sd(reg, vreg, rm, 0);
         self.append_byte(0x5c);
@@ -455,6 +467,18 @@ impl Amd {
     pub fn vmulsd_label(&mut self, reg: u8, vreg: u8, label: &str) {
         self.vex_sd(reg, vreg, 0, 0);
         self.append_byte(0x59);
+        self.rip_relative(reg, label);
+    }
+
+    pub fn vaddsd_label(&mut self, reg: u8, vreg: u8, label: &str) {
+        self.vex_sd(reg, vreg, 0, 0);
+        self.append_byte(0x58);
+        self.rip_relative(reg, label);
+    }
+
+    pub fn vsubsd_label(&mut self, reg: u8, vreg: u8, label: &str) {
+        self.vex_sd(reg, vreg, 0, 0);
+        self.append_byte(0x5c);
         self.rip_relative(reg, label);
     }
 
@@ -603,6 +627,18 @@ impl Amd {
         self.modrm_reg(reg, rm);
     }
 
+    pub fn vminpd(&mut self, reg: u8, vreg: u8, rm: u8) {
+        self.vex_pd(reg, vreg, rm, 0);
+        self.append_byte(0x5d);
+        self.modrm_reg(reg, rm);
+    }
+
+    pub fn vmaxpd(&mut self, reg: u8, vreg: u8, rm: u8) {
+        self.vex_pd(reg, vreg, rm, 0);
+        self.append_byte(0x5f);
+        self.modrm_reg(reg, rm);
+    }
+
     pub fn vsubpd(&mut self, reg: u8, vreg: u8, rm: u8) {
         self.vex_pd(reg, vreg, rm, 0);
         self.append_byte(0x5c);
@@ -657,6 +693,32 @@ impl Amd {
         self.rip_relative(reg, label);
     }
 
+    /// Each lane of `rm` where the sign bit of the lane of `mask` is set, else of `vreg`:
+    /// `vblendvpd reg, vreg, rm, mask` (or `vblendvps`), VEX only (registers 0 to 15).
+    fn blendv(&mut self, reg: u8, vreg: u8, rm: u8, mask: u8, ymm: bool) {
+        assert!(reg < 16 && vreg < 16 && rm < 16 && mask < 16);
+        // map 0F3A; the prefix is 66 for both types, which differ in the opcode
+        self.append_byte(0xc4);
+        self.append_byte((!reg & 8) << 4 | 0x40 | (!rm & 8) << 2 | 3);
+        self.append_byte((!vreg & 0x0f) << 3 | (ymm as u8) << 2 | 1);
+        self.append_byte(match self.dtype {
+            DataType::F32 => 0x4a,
+            DataType::F64 => 0x4b,
+        });
+        self.modrm_reg(reg, rm);
+        self.append_byte(mask << 4);
+    }
+
+    // ymm
+    pub fn vblendvpd(&mut self, reg: u8, vreg: u8, rm: u8, mask: u8) {
+        self.blendv(reg, vreg, rm, mask, true);
+    }
+
+    // xmm
+    pub fn vblendvdd(&mut self, reg: u8, vreg: u8, rm: u8, mask: u8) {
+        self.blendv(reg, vreg, rm, mask, false);
+    }
+
     pub fn vandnpd(&mut self, reg: u8, vreg: u8, rm: u8) {
         self.vex_pd(reg, vreg, rm, 0);
         self.append_byte(0x55);
@@ -679,6 +741,34 @@ impl Amd {
         self.vex_pd(reg, vreg, 0, 0);
         self.append_byte(0x56);
         self.rip_relative(reg, label);
+    }
+
+    pub fn vaddpd_label(&mut self, reg: u8, vreg: u8, label: &str) {
+        self.vex_pd(reg, vreg, 0, 0);
+        self.append_byte(0x58);
+        self.rip_relative(reg, label);
+    }
+
+    pub fn vsubpd_label(&mut self, reg: u8, vreg: u8, label: &str) {
+        self.vex_pd(reg, vreg, 0, 0);
+        self.append_byte(0x5c);
+        self.rip_relative(reg, label);
+    }
+
+    /// vpsllq ymm(reg), ymm(rm), imm (the 64-bit lanes shifted left)
+    pub fn vpsllq_pd(&mut self, reg: u8, rm: u8, imm: u8) {
+        self.vex_pd(6, reg, rm, 0);
+        self.append_byte(0x73);
+        self.modrm_reg(6, rm);
+        self.append_byte(imm);
+    }
+
+    /// vpsrlq ymm(reg), ymm(rm), imm (the 64-bit lanes shifted right, logical)
+    pub fn vpsrlq_pd(&mut self, reg: u8, rm: u8, imm: u8) {
+        self.vex_pd(2, reg, rm, 0);
+        self.append_byte(0x73);
+        self.modrm_reg(2, rm);
+        self.append_byte(imm);
     }
 
     pub fn vxorpd(&mut self, reg: u8, vreg: u8, rm: u8) {
@@ -889,6 +979,34 @@ impl Amd {
         self.vex_dd(reg, vreg, 0, 0);
         self.append_byte(0x56);
         self.rip_relative(reg, label);
+    }
+
+    pub fn vadddd_label(&mut self, reg: u8, vreg: u8, label: &str) {
+        self.vex_dd(reg, vreg, 0, 0);
+        self.append_byte(0x58);
+        self.rip_relative(reg, label);
+    }
+
+    pub fn vsubdd_label(&mut self, reg: u8, vreg: u8, label: &str) {
+        self.vex_dd(reg, vreg, 0, 0);
+        self.append_byte(0x5c);
+        self.rip_relative(reg, label);
+    }
+
+    /// vpsllq xmm(reg), xmm(rm), imm (the 64-bit lanes shifted left)
+    pub fn vpsllq_dd(&mut self, reg: u8, rm: u8, imm: u8) {
+        self.vex_dd(6, reg, rm, 0);
+        self.append_byte(0x73);
+        self.modrm_reg(6, rm);
+        self.append_byte(imm);
+    }
+
+    /// vpsrlq xmm(reg), xmm(rm), imm (the 64-bit lanes shifted right, logical)
+    pub fn vpsrlq_dd(&mut self, reg: u8, rm: u8, imm: u8) {
+        self.vex_dd(2, reg, rm, 0);
+        self.append_byte(0x73);
+        self.modrm_reg(2, rm);
+        self.append_byte(imm);
     }
 
     pub fn vxordd(&mut self, reg: u8, vreg: u8, rm: u8) {
@@ -1289,6 +1407,34 @@ impl Amd {
         self.sse_pd(reg, 0);
         self.append_byte(0x56);
         self.rip_relative(reg, label);
+    }
+
+    pub fn addsd_label(&mut self, reg: u8, label: &str) {
+        self.sse_sd(reg, 0);
+        self.append_byte(0x58);
+        self.rip_relative(reg, label);
+    }
+
+    pub fn subsd_label(&mut self, reg: u8, label: &str) {
+        self.sse_sd(reg, 0);
+        self.append_byte(0x5c);
+        self.rip_relative(reg, label);
+    }
+
+    /// psllq xmm(reg), imm (the 64-bit lanes shifted left)
+    pub fn psllq(&mut self, reg: u8, imm: u8) {
+        self.sse_pd(6, reg);
+        self.append_byte(0x73);
+        self.modrm_reg(6, reg);
+        self.append_byte(imm);
+    }
+
+    /// psrlq xmm(reg), imm (the 64-bit lanes shifted right, logical)
+    pub fn psrlq(&mut self, reg: u8, imm: u8) {
+        self.sse_pd(2, reg);
+        self.append_byte(0x73);
+        self.modrm_reg(2, reg);
+        self.append_byte(imm);
     }
 
     pub fn xorpd(&mut self, reg: u8, rm: u8) {

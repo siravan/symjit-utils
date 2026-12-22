@@ -8,7 +8,7 @@ use serde_json::Value;
 use symjit::backend::MachineCode;
 use symjit::{Application, Compiled, Config};
 
-use crate::disasm::{self, Mode};
+use crate::disasm::{self, DisassemblerOptions, Mode};
 
 /// the kernels of an application
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -164,6 +164,11 @@ pub fn kernel(app: &mut Application, kernel: Kernel) -> Result<&MachineCode<f64>
         .ok_or_else(|| anyhow!("the application has no {} kernel{}", kernel.name(), why))
 }
 
+/// symjit's options for a listing in `mode`
+pub fn listing_options(mode: Mode) -> DisassemblerOptions {
+    DisassemblerOptions::new().asm(mode == Mode::Asm)
+}
+
 /// the listing of a kernel of the application in `bytes` (`.sjb` or JSON)
 pub fn disassemble(bytes: &[u8], options: &Options) -> Result<String> {
     let mut app = load(bytes, options.ty.as_deref())?;
@@ -174,7 +179,7 @@ pub fn disassemble(bytes: &[u8], options: &Options) -> Result<String> {
         options.kernel.name(),
         &code.dumps(),
         code.labels(),
-        options.mode,
+        &listing_options(options.mode),
     )
 }
 
@@ -203,5 +208,5 @@ pub fn disassemble_raw(
     } else {
         Vec::new()
     };
-    disasm::listing(arch, kind, code, &labels, mode)
+    disasm::listing(arch, kind, code, &labels, &listing_options(mode))
 }

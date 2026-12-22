@@ -27,6 +27,7 @@ fn constant(prog: &mut Program, v: f64) -> u32 {
 /// constants and a stack slot (for `sinc`) are added to `prog`.
 pub fn lower_for_object(mir: &Mir, prog: &mut Program) -> Result<Mir> {
     let mut out = Mir::new(mir.config.clone());
+    out.count_stack = mir.count_stack;
     let mut slot: Option<u32> = None;
 
     for ins in mir.code.iter() {
@@ -58,8 +59,9 @@ pub fn lower_for_object(mir: &Mir, prog: &mut Program) -> Result<Mir> {
             // x == 0 ? 1.0 : sin(x) / x, the select as r ^ ((r ^ 1) & m)
             "sinc" => {
                 let s = *slot.get_or_insert_with(|| {
-                    let s = prog.builder.stack_size() as u32;
+                    let s = prog.builder.stack_of(mir) as u32;
                     prog.builder.count_stack = Some(s as usize + 1);
+                    out.count_stack = None; // the program's, with this slot
                     s
                 });
                 let one = constant(prog, 1.0);

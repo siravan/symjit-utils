@@ -348,12 +348,13 @@ impl Generator for ArmComplexGenerator {
         self.save_stack(Reg::Ret, idx);
     }
 
-    fn load_args(&mut self, locs: Vec<Loc>, ultra: bool) {
+    fn load_args(&mut self, locs: Vec<Loc>, _ultra: bool) {
+        // no ultra here (see `save_args`)
         load_args_helper(
             &mut self.a,
             &self.config,
             &locs[..],
-            ultra,
+            false,
             32,
             |a, src, dst| {
                 load_c_from_loc(a, 0, src);
@@ -366,11 +367,24 @@ impl Generator for ArmComplexGenerator {
     }
 
     fn save_args(&mut self, num_args: u8, ultra: bool) {
+        self.save_args_from(0, num_args, ultra)
+    }
+
+    fn save_args_from(&mut self, first: u8, num_args: u8, ultra: bool) {
+        // no ultra here (NEON SIMD and x86-64 keep it): a plain argument load is one instruction,
+        // as is packing a slot number, so packing saves no code and costs 2-3 instructions per
+        // argument. The caller passes the arguments in registers (`load_args`), so the `_ultra`
+        // entry is empty and falls through to the plain entry, which saves them.
+        if ultra {
+            return;
+        }
+
         save_args_helper(
             &mut self.a,
             &self.config,
+            first,
             num_args,
-            ultra,
+            false,
             32,
             |a, arg| {
                 emit(a, arm! {lsr x(8), x(8), #1});
@@ -519,6 +533,18 @@ impl Generator for ArmComplexGenerator {
         self.emit(arm! {fsub q(ϕ(dst)), q(ϕ(s1)), q(T2)});
     }
 
+    fn pow2i(&mut self, dst: Reg, s1: Reg) {
+        emit_pow2i(&mut self.a, ϕ(dst), ϕ(s1), false);
+    }
+
+    fn getexp(&mut self, dst: Reg, s1: Reg) {
+        emit_getexp(&mut self.a, ϕ(dst), ϕ(s1), false);
+    }
+
+    fn getmant(&mut self, dst: Reg, s1: Reg) {
+        emit_getmant(&mut self.a, ϕ(dst), ϕ(s1), false);
+    }
+
     fn plus(&mut self, dst: Reg, s1: Reg, s2: Reg) {
         self.emit(arm! {fadd q(ϕ(dst)), q(ϕ(s1)), q(ϕ(s2))});
     }
@@ -634,6 +660,28 @@ impl Generator for ArmComplexGenerator {
         self.emit(arm! {zip1 q(ϕ(dst)), q(ϕ(s1)), q(ϕ(s2))});
     }
 
+    fn min(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        // not fmin, whose rules for a NaN and for zeros differ
+        let mask = if ϕ(dst) != ϕ(s1) && ϕ(dst) != ϕ(s2) {
+            dst
+        } else {
+            Reg::Temp
+        };
+        self.lt(mask, s1, s2);
+        self.select(dst, mask, s1, s2);
+    }
+
+    fn max(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        // not fmax, whose rules for a NaN and for zeros differ
+        let mask = if ϕ(dst) != ϕ(s1) && ϕ(dst) != ϕ(s2) {
+            dst
+        } else {
+            Reg::Temp
+        };
+        self.lt(mask, s2, s1);
+        self.select(dst, mask, s1, s2);
+    }
+
     fn gt(&mut self, dst: Reg, s1: Reg, s2: Reg) {
         self.emit(arm! {fcmgt d(ϕ(dst)), d(ϕ(s1)), d(ϕ(s2))});
         self.emit(arm! {dup q(ϕ(dst)), q(ϕ(dst))[0]});
@@ -672,7 +720,8 @@ impl Generator for ArmComplexGenerator {
     }
 
     fn andnot(&mut self, dst: Reg, s1: Reg, s2: Reg) {
-        self.emit(arm! {bic v(ϕ(dst)).16b, v(ϕ(s1)).16b, v(ϕ(s2)).16b});
+        // !s1 & s2, as `BinOp::AndNot` and x86's andnpd; bic is vn & !vm
+        self.emit(arm! {bic v(ϕ(dst)).16b, v(ϕ(s2)).16b, v(ϕ(s1)).16b});
     }
 
     fn or(&mut self, dst: Reg, s1: Reg, s2: Reg) {
@@ -798,8 +847,29 @@ impl Generator for ArmComplexGenerator {
         call_funclet(&mut self.a, label);
     }
 
+    fn call_funclet_from_body(&mut self, label: &str) {
+        call_funclet_from_body(&mut self.a, label);
+    }
+
     fn ret(&mut self) {
         self.emit(arm! {ret});
+    }
+
+    fn select(&mut self, dst: Reg, cond: Reg, true_val: Reg, false_val: Reg) {
+        let (d, c, t, f) = (ϕ(dst), ϕ(cond), ϕ(true_val), ϕ(false_val));
+
+        if t == f {
+            self.fmov(dst, true_val);
+        } else if d == t {
+            // f where the mask is not set
+            self.emit(arm! {bif v(d).16b, v(f).16b, v(c).16b});
+        } else if d == f {
+            // t where the mask is set
+            self.emit(arm! {bit v(d).16b, v(t).16b, v(c).16b});
+        } else {
+            self.fmov(dst, cond);
+            self.emit(arm! {bsl v(d).16b, v(t).16b, v(f).16b});
+        }
     }
 
     fn ifelse(&mut self, dst: Reg, true_val: Reg, false_val: Reg, idx: u32) {

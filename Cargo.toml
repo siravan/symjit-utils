@@ -55,10 +55,10 @@ anyhow = "1"
 # rust2sjb: Rust source parsed with `syn`, positions (line:column) in its messages
 syn = { version = "3", features = ["full", "visit"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
-# the JIT: the .sjb format, the MIR and the `Generator` trait (`symjit::backend`); neither the
-# C interface (`sympy`) nor the coroutines (`async`) are needed
-# v229 from git (2.29.7: 2.29.6 + complex expm1/log1p; not on crates.io): .sjb version 5, application JSON version 2
-symjit = { git = "https://github.com/siravan/symjit", rev = "7df1960", default-features = false }
+# the JIT: the .sjb format, the MIR and the `Generator` trait (`symjit::backend`), the disassembler
+# (`disasm`, sjb2asm); neither the C interface (`sympy`) nor the coroutines (`async`) are needed
+# 2.31.2 from git (not on crates.io yet): .sjb versions 3 to 6, application JSON versions 1 to 3
+symjit = { git = "https://github.com/siravan/symjit", rev = "fbe9ab0", default-features = false, features = ["disasm"] }
 # pacman plan: the executor templates of pyAmpliCol's `eager-kernel-pack.json`
 serde_json = "1"
 

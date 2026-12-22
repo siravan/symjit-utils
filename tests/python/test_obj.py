@@ -338,7 +338,7 @@ class Obj(unittest.TestCase):
         path = os.path.join(self.d, "e")
         # a saved function does not hold user-defined functions
         f = compile_func([x], [sp.Function("g")(x)], defuns={"g": lambda a: 2 * a})
-        with self.assertRaisesRegex(ValueError, "saved application does not hold"):
+        with self.assertRaisesRegex(ValueError, "saved application does not hold|is not defined"):
             write_obj(f, path)
         f = compile_func([x], [x])
         with self.assertRaisesRegex(ValueError, "format"):

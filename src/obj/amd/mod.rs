@@ -1,7 +1,7 @@
 use super::config::Config;
 use super::generator::object_symbol;
 use super::symbol::Loc;
-use super::utils::{align_stack, Reg};
+use super::utils::{align_stack, Reg, POW2I_MAGIC, SIGN_MANTISSA, TWO52, TWO52_1023};
 
 mod asm;
 mod f64x8;
@@ -133,6 +133,7 @@ fn ϕ(r: Reg) -> u8 {
         Reg::Left => 0,
         Reg::Right => 1,
         Reg::Gen(dst) => dst + 2,
+        Reg::Raw(r) => r,
         Reg::Static(..) => panic!("passing static registers to codegen"),
     }
 }
@@ -161,6 +162,22 @@ fn predefined_consts(amd: &mut Amd, num_labels: usize) {
     amd.a.set_label("_all_ones_");
     for _ in 0..num_labels {
         amd.a.append_quad(0xffffffffffffffff);
+    }
+
+    // the constants of the exponent-field operations (`pow2i`, `getexp`, `getmant`), only if used,
+    // so that other kernels do not change
+    for (label, bits) in [
+        ("_pow2i_magic_", POW2I_MAGIC),
+        ("_two52_", TWO52),
+        ("_two52_1023_", TWO52_1023),
+        ("_sign_mantissa_", SIGN_MANTISSA),
+    ] {
+        if amd.a.is_referenced(label) {
+            amd.a.set_label(label);
+            for _ in 0..num_labels {
+                amd.a.append_quad(bits);
+            }
+        }
     }
 }
 
@@ -363,9 +380,11 @@ fn load_args_helper<F1, F2>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_args_helper<F1, F2>(
     amd: &mut Amd,
     config: &Config,
+    first: u8,
     num_args: u8,
     ultra: bool,
     n: u8,
@@ -375,19 +394,23 @@ fn save_args_helper<F1, F2>(
     F1: Fn(&mut Amd, u8),
     F2: Fn(&mut Amd, u8, Loc),
 {
+    // a lowered `SaveArgs` (`first` > 0) is the plain entry's only
+    assert!(!ultra || first == 0);
     if ultra {
-        // the arguments from PACKED_ARGS to `n` are already in their registers
-        for arg in 0..num_args.min(n).min(PACKED_ARGS as u8) {
-            amd.mov(Amd::RAX, SUBROUTINE_ARGS[arg as usize / 4]);
-            let k = arg % 4;
-            if k > 0 {
-                amd.shr_imm(Amd::RAX, 16 * k);
+        // the arguments from PACKED_ARGS to `n` are already in their registers; the slot
+        // numbers are taken from the low 16 bits of their register, which is then shifted to
+        // the next one (2 instructions per argument, none after the last of a register)
+        let packed = num_args.min(n).min(PACKED_ARGS as u8);
+        for arg in 0..packed {
+            let reg = SUBROUTINE_ARGS[arg as usize / 4];
+            amd.movzx(Amd::RAX, reg);
+            f1(amd, arg);
+            if arg % 4 < 3 && arg + 1 < packed {
+                amd.shr_imm(reg, 16);
             }
-            amd.movzx(Amd::RAX, Amd::RAX);
-            f1(amd, arg)
         }
     } else {
-        for arg in 0..num_args.min(n) {
+        for arg in first..num_args.min(n) {
             f2(amd, arg, config.location(arg))
         }
     }

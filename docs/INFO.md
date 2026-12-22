@@ -48,7 +48,7 @@ Configuration
                  parallel_mul
   disabled       enable_simd512, complex, symbolica, simd_branch, compress,
                  direct, huge, direct_arena, direct_arena_identity_output,
-                 stable_math, coroutines
+                 stable_math, coroutines, ultra, promote, dag, avx512
   stack limit    1,048,576
   num_args       64
   option bits    0x0020920f

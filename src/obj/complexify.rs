@@ -15,6 +15,8 @@ fn re(reg: Reg) -> Reg {
         Reg::Left => Reg::Left,
         Reg::Right => Reg::Gen(0),
         Reg::Gen(r) => Reg::Gen(4 + 2 * r),
+        // a complex argument in registers is a pair, as complex `Ret` (`Raw(0)`) is (`Ret`, `Temp`)
+        Reg::Raw(r) => Reg::Raw(2 * r),
         Reg::Static(_) => unreachable!(),
     }
 }
@@ -26,6 +28,7 @@ fn im(reg: Reg) -> Reg {
         Reg::Left => Reg::Temp,
         Reg::Right => Reg::Gen(1),
         Reg::Gen(r) => Reg::Gen(4 + 2 * r + 1),
+        Reg::Raw(r) => Reg::Raw(2 * r + 1),
         Reg::Static(_) => unreachable!(),
     }
 }
@@ -37,6 +40,8 @@ fn ϕ(r: Reg) -> usize {
         Reg::Left => 0,
         Reg::Right => 1,
         Reg::Gen(dst) => dst as usize + 2,
+        // its own entry in `real_regs`, never set: an argument is complex
+        Reg::Raw(_) => 32,
         Reg::Static(..) => panic!("passing static registers to codegen"),
     }
 }
@@ -51,7 +56,7 @@ enum Types {
 pub struct Complexifier {
     mir: Mir,
     real_locs: HashSet<Loc>,
-    real_regs: [bool; 32],
+    real_regs: [bool; 33],
     root_defined: bool,
     /// two free stack slots, from this index, to keep a value across a call
     /// (`call_complex_object`)
@@ -67,7 +72,7 @@ impl Complexifier {
             mir: Mir::new(config),
             // Real declarations have the same scalar offsets as MIR loads.
             real_locs: reals.clone(),
-            real_regs: [false; 32],
+            real_regs: [false; 33],
             root_defined: false,
             scratch,
         }
@@ -75,6 +80,7 @@ impl Complexifier {
 
     pub fn complexify(&mut self, mir: &Mir) -> Result<Mir> {
         self.mir.consts = mir.consts.clone();
+        self.mir.count_stack = mir.count_stack;
         // self.mir.labels = mir.labels.clone();
         mir.rerun(self)?;
         self.mir.populate_labels();
@@ -125,6 +131,18 @@ impl Complexifier {
         if self.is_real_reg(dst) {
             self.mir.xor(im(dst), im(dst), im(dst));
         }
+        self.set_reg_complex(dst);
+    }
+
+    /// a complex `Generator::select`, its condition the real register `cond`
+    fn select_complex(&mut self, dst: Reg, cond: Reg, true_val: Reg, false_val: Reg) {
+        self.ensure_complex(true_val);
+        self.ensure_complex(false_val);
+
+        // the imaginary part first: both read `cond`, which re(dst) may be
+        self.mir.select(im(dst), cond, im(true_val), im(false_val));
+        self.mir.select(re(dst), cond, re(true_val), re(false_val));
+
         self.set_reg_complex(dst);
     }
 
@@ -629,7 +647,12 @@ impl Generator for Complexifier {
     }
 
     fn save_args(&mut self, num_args: u8, ultra: bool) {
-        self.mir.save_args_complex(num_args, ultra)
+        self.save_args_from(0, num_args, ultra)
+    }
+
+    // the arguments are counted, not their registers: the same `first`
+    fn save_args_from(&mut self, first: u8, num_args: u8, ultra: bool) {
+        self.mir.save_args_complex_from(first, num_args, ultra)
     }
 
     fn load_args_complex(&mut self, _loc: Vec<Loc>, _ultra: bool) {}
@@ -845,6 +868,27 @@ impl Generator for Complexifier {
         }
 
         self.copy_real(dst, s1);
+    }
+
+    // pow2i of the real part; the result is real
+    fn pow2i(&mut self, dst: Reg, s1: Reg) {
+        self.mir.pow2i(re(dst), re(s1));
+        self.mir.xor(im(dst), im(dst), im(dst));
+        self.set_reg_real(dst);
+    }
+
+    // getexp of the real part; the result is real
+    fn getexp(&mut self, dst: Reg, s1: Reg) {
+        self.mir.getexp(re(dst), re(s1));
+        self.mir.xor(im(dst), im(dst), im(dst));
+        self.set_reg_real(dst);
+    }
+
+    // getmant of the real part; the result is real
+    fn getmant(&mut self, dst: Reg, s1: Reg) {
+        self.mir.getmant(re(dst), re(s1));
+        self.mir.xor(im(dst), im(dst), im(dst));
+        self.set_reg_real(dst);
     }
 
     fn plus(&mut self, dst: Reg, s1: Reg, s2: Reg) {
@@ -1243,6 +1287,30 @@ impl Generator for Complexifier {
     fn load_used_registers(&mut self, _used: &[Reg]) {}
 
     fn fuse_load_math(&mut self) {}
+
+    fn min(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        if self.is_real_reg(s1) && self.is_real_reg(s2) {
+            self.mir.min(re(dst), re(s1), re(s2));
+            self.set_reg_real(dst);
+        } else {
+            self.mir.lt(Self::T0, re(s1), re(s2));
+            self.select_complex(dst, Self::T0, s1, s2);
+        }
+    }
+
+    fn max(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        if self.is_real_reg(s1) && self.is_real_reg(s2) {
+            self.mir.max(re(dst), re(s1), re(s2));
+            self.set_reg_real(dst);
+        } else {
+            self.mir.lt(Self::T0, re(s2), re(s1));
+            self.select_complex(dst, Self::T0, s1, s2);
+        }
+    }
+
+    fn select(&mut self, dst: Reg, cond: Reg, true_val: Reg, false_val: Reg) {
+        self.select_complex(dst, re(cond), true_val, false_val);
+    }
 
     fn ifelse(&mut self, dst: Reg, true_val: Reg, false_val: Reg, idx: u32) {
         let loc = Loc::Stack(idx);

@@ -55,7 +55,7 @@ sjb2ptx refuse it. Otherwise its layout is that of a `.sjb` file (symjit's `Appl
 | | |
 |---|---|
 | `SSA_MAGIC` | 8 bytes |
-| version | 8 bytes: of the program and MIR formats (4) |
+| version | 8 bytes: of the program and MIR formats, as in a `.sjb` file (6 if the MIR has a `Select`, `Min` or `Max`, else 5) |
 | flags | 8 bytes: bit 0, the MIR is a lowered complex model's |
 | the program | `Program::save`: the configuration, the counts, the constants, the functions |
 | the MIR | `Mir::save`: symjit's MIR encoding, which has `Static` registers (`REG_STATIC`) |

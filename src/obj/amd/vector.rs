@@ -428,9 +428,14 @@ impl Generator for AmdVectorF64x4Generator {
     }
 
     fn save_args(&mut self, num_args: u8, ultra: bool) {
+        self.save_args_from(0, num_args, ultra)
+    }
+
+    fn save_args_from(&mut self, first: u8, num_args: u8, ultra: bool) {
         save_args_helper(
             &mut self.amd,
             &self.config,
+            first,
             num_args,
             ultra,
             16,
@@ -465,9 +470,14 @@ impl Generator for AmdVectorF64x4Generator {
     }
 
     fn save_args_complex(&mut self, num_args: u8, ultra: bool) {
+        self.save_args_complex_from(0, num_args, ultra)
+    }
+
+    fn save_args_complex_from(&mut self, first: u8, num_args: u8, ultra: bool) {
         save_args_helper(
             &mut self.amd,
             &self.config,
+            first,
             num_args,
             ultra,
             8,
@@ -558,6 +568,24 @@ impl Generator for AmdVectorF64x4Generator {
         self.minus(dst, s1, Reg::Temp);
     }
 
+    // the exponent-field operations (`utils::pow2i`, `getexp`, `getmant`), in place in dst
+    fn pow2i(&mut self, dst: Reg, s1: Reg) {
+        self.amd.vaddpd_label(ϕ(dst), ϕ(s1), "_pow2i_magic_");
+        self.amd.vpsllq_pd(ϕ(dst), ϕ(dst), 52);
+    }
+
+    fn getexp(&mut self, dst: Reg, s1: Reg) {
+        self.amd.vandpd_label(ϕ(dst), ϕ(s1), "_not_minus_zero_");
+        self.amd.vpsrlq_pd(ϕ(dst), ϕ(dst), 52);
+        self.amd.vorpd_label(ϕ(dst), ϕ(dst), "_two52_");
+        self.amd.vsubpd_label(ϕ(dst), ϕ(dst), "_two52_1023_");
+    }
+
+    fn getmant(&mut self, dst: Reg, s1: Reg) {
+        self.amd.vandpd_label(ϕ(dst), ϕ(s1), "_sign_mantissa_");
+        self.amd.vorpd_label(ϕ(dst), ϕ(dst), "_one_");
+    }
+
     fn plus(&mut self, dst: Reg, s1: Reg, s2: Reg) {
         binop!(self, vaddpd, dst, s1, s2);
     }
@@ -638,6 +666,14 @@ impl Generator for AmdVectorF64x4Generator {
 
     fn complex(&mut self, dst: Reg, s1: Reg, _s2: Reg) {
         self.fmov(dst, s1);
+    }
+
+    fn min(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        binop!(self, vminpd, dst, s1, s2);
+    }
+
+    fn max(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        binop!(self, vmaxpd, dst, s1, s2);
     }
 
     fn gt(&mut self, dst: Reg, s1: Reg, s2: Reg) {
@@ -766,17 +802,18 @@ impl Generator for AmdVectorF64x4Generator {
     fn ifelse(&mut self, dst: Reg, true_val: Reg, false_val: Reg, idx: u32) {
         if true_val == false_val {
             self.fmov(dst, true_val);
-        } else if dst != false_val {
-            self.load_stack(Reg::Temp, idx);
-            self.and(dst, Reg::Temp, true_val);
-            self.andnot(Reg::Temp, Reg::Temp, false_val);
-            self.or(dst, dst, Reg::Temp);
         } else {
-            // dst == false_val && dst != true_val
             self.load_stack(Reg::Temp, idx);
-            self.andnot(dst, Reg::Temp, false_val);
-            self.and(Reg::Temp, Reg::Temp, true_val);
-            self.or(dst, dst, Reg::Temp);
+            self.select(dst, Reg::Temp, true_val, false_val);
+        }
+    }
+
+    fn select(&mut self, dst: Reg, cond: Reg, true_val: Reg, false_val: Reg) {
+        if true_val == false_val {
+            self.fmov(dst, true_val);
+        } else {
+            self.amd
+                .vblendvpd(ϕ(dst), ϕ(false_val), ϕ(true_val), ϕ(cond));
         }
     }
 

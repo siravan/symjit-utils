@@ -5,7 +5,7 @@ use super::assembler::Assembler;
 use super::config::Config;
 use super::generator::object_symbol;
 use super::symbol::Loc;
-use super::utils::Reg;
+use super::utils::{Reg, EXPONENT, POW2I_MAGIC, TWO52, TWO52_1023};
 
 const SP: u8 = 31;
 const FP: u8 = 29;
@@ -30,7 +30,7 @@ const LR2: u8 = 15;
  * registers v8 to v15 are ABI-preserved
  * registers v29-v31 can be temporary
  */
-const FMAP: [u8; 32] = [
+pub(crate) const FMAP: [u8; 32] = [
     2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 8, 9, 10, 11, 12, 13, 14,
     15, 29, 30, 31, 0, 1,
 ];
@@ -52,12 +52,77 @@ const fn ϕ(r: Reg) -> u8 {
         Reg::Left => 0,
         Reg::Right => 1,
         Reg::Gen(dst) => FMAP[dst as usize],
+        Reg::Raw(r) => r,
         Reg::Static(..) => panic!("passing static registers to codegen"),
     }
 }
 
 fn emit(a: &mut Assembler, w: u32) {
     a.append_word(w);
+}
+
+// The exponent-field operations (`utils::pow2i`, `getexp`, `getmant`) on the low lane (`d`
+// registers; the high lane becomes zero, as the complex generator needs) or on both lanes
+// (`vector`). They use x(SCRATCH1) and T2.
+
+/// T2 := `bits` (in every lane if `vector`)
+fn load_bits(a: &mut Assembler, bits: u64, vector: bool) {
+    emit(a, arm! {movz x(SCRATCH1), #(bits & 0xffff) as u32});
+    if (bits >> 16) & 0xffff != 0 {
+        emit(a, arm! {movk_lsl16 x(SCRATCH1), #((bits >> 16) & 0xffff) as u32});
+    }
+    if (bits >> 32) & 0xffff != 0 {
+        emit(a, arm! {movk_lsl32 x(SCRATCH1), #((bits >> 32) & 0xffff) as u32});
+    }
+    if (bits >> 48) != 0 {
+        emit(a, arm! {movk_lsl48 x(SCRATCH1), #(bits >> 48) as u32});
+    }
+    emit(a, arm! {fmov d(T2), x(SCRATCH1)});
+    if vector {
+        emit(a, arm! {dup q(T2), q(T2)[0]});
+    }
+}
+
+fn emit_pow2i(a: &mut Assembler, dst: u8, s1: u8, vector: bool) {
+    load_bits(a, POW2I_MAGIC, vector);
+    if vector {
+        emit(a, arm! {fadd q(dst), q(s1), q(T2)});
+        emit(a, arm! {shl q(dst), q(dst), #52});
+    } else {
+        emit(a, arm! {fadd d(dst), d(s1), d(T2)});
+        emit(a, arm! {shl d(dst), d(dst), #52});
+    }
+}
+
+fn emit_getexp(a: &mut Assembler, dst: u8, s1: u8, vector: bool) {
+    if vector {
+        emit(a, arm! {fabs q(dst), q(s1)});
+        emit(a, arm! {ushr q(dst), q(dst), #52});
+        load_bits(a, TWO52, true);
+        emit(a, arm! {orr v(dst).16b, v(dst).16b, v(T2).16b});
+        load_bits(a, TWO52_1023, true);
+        emit(a, arm! {fsub q(dst), q(dst), q(T2)});
+    } else {
+        emit(a, arm! {fabs d(dst), d(s1)});
+        emit(a, arm! {ushr d(dst), d(dst), #52});
+        load_bits(a, TWO52, false);
+        emit(a, arm! {orr v(dst).8b, v(dst).8b, v(T2).8b});
+        load_bits(a, TWO52_1023, false);
+        emit(a, arm! {fsub d(dst), d(dst), d(T2)});
+    }
+}
+
+fn emit_getmant(a: &mut Assembler, dst: u8, s1: u8, vector: bool) {
+    load_bits(a, EXPONENT, vector);
+    if vector {
+        emit(a, arm! {bic v(dst).16b, v(s1).16b, v(T2).16b});
+        emit(a, arm! {fmov q(T2), #1.0});
+        emit(a, arm! {orr v(dst).16b, v(dst).16b, v(T2).16b});
+    } else {
+        emit(a, arm! {bic v(dst).8b, v(s1).8b, v(T2).8b});
+        emit(a, arm! {fmov d(T2), #1.0});
+        emit(a, arm! {orr v(dst).8b, v(dst).8b, v(T2).8b});
+    }
 }
 
 fn save_nonvolatile_regs(a: &mut Assembler) {
@@ -92,6 +157,8 @@ fn allocate_stack(a: &mut Assembler, size: u32, _with_arena: bool) {
 }
 
 fn call_funclet(a: &mut Assembler, label: &str) {
+    // `@complex_root` (and the helpers like it planned for 2.32's inlined math functions) is a leaf
+    // that leaves x(LR2) alone: the caller keeps its link register there instead of on the stack
     if label == "@complex_root" {
         emit(a, arm! {mov x(LR2), x(LR)});
         a.jump(label, 0, |offset, _| arm! {bl label(offset)});
@@ -99,6 +166,17 @@ fn call_funclet(a: &mut Assembler, label: &str) {
         return;
     }
 
+    a.jump(label, 0, |offset, _| arm! {bl label(offset)});
+}
+
+/// A funclet call from the main body: the prologue saved the link register, and the epilogue
+/// restores it from there. Helpers like `@complex_root` keep `call_funclet`'s x(LR2) handoff
+/// (`@complex_root` is not the only one: 2.32's inlined math functions will add more; list them
+/// here and in `call_funclet`).
+fn call_funclet_from_body(a: &mut Assembler, label: &str) {
+    if label == "@complex_root" {
+        return call_funclet(a, label);
+    }
     a.jump(label, 0, |offset, _| arm! {bl label(offset)});
 }
 
@@ -498,9 +576,11 @@ fn load_args_helper<F1, F2>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_args_helper<F1, F2>(
     a: &mut Assembler,
     config: &Config,
+    first: u8,
     num_args: u8,
     ultra: bool,
     n: u8,
@@ -510,6 +590,8 @@ fn save_args_helper<F1, F2>(
     F1: Fn(&mut Assembler, u8),
     F2: Fn(&mut Assembler, u8, Loc),
 {
+    // a lowered `SaveArgs` (`first` > 0) is the plain entry's only
+    assert!(!ultra || first == 0);
     if ultra {
         for arg in 0..num_args.min(n) {
             let r = arg / 4;
@@ -519,7 +601,7 @@ fn save_args_helper<F1, F2>(
             f1(a, arg)
         }
     } else {
-        for arg in 0..num_args.min(n) {
+        for arg in first..num_args.min(n) {
             f2(a, arg, config.location(arg))
         }
     }

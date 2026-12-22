@@ -393,7 +393,7 @@ class Ptx(unittest.TestCase):
     def test_user_defined_functions_are_rejected(self):
         ext = sp.Function("ext")
         f = compile_func([x, y], [ext(x) + y], defuns={"ext": lambda a: 2 * a + 1})
-        with self.assertRaisesRegex(ValueError, "saved application does not hold"):
+        with self.assertRaisesRegex(ValueError, "saved application does not hold|is not defined"):
             write_ptx(f, os.path.join(self.dir.name, "r"), "r")
 
     def test_composer(self):

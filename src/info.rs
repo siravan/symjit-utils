@@ -94,6 +94,13 @@ pub fn describe(name: &str, bytes: &[u8], options: &Options) -> Result<String> {
             &format!("{:#010x}", unknown_bits(&config)),
         );
     }
+    if unknown_ext_bits(&config) != 0 {
+        row(
+            o,
+            "unknown ext bits",
+            &format!("{:#x}", unknown_ext_bits(&config)),
+        );
+    }
 
     let stats = MirStats::new(&saved);
     section(o, "IR (MIR)");
@@ -333,6 +340,13 @@ const OPTION_BITS: &[(&str, u32)] = &[
     ("coroutines", 0x4000_0000),
     ("ultra", 0x8000_0000),
 ];
+/// The bits of `Config::opt_ext` (`.sjb` version 5 on).
+const EXT_BITS: &[(&str, u64)] = &[
+    ("promote", 0x1),
+    ("dag", 0x2),
+    ("avx512", 0x4),
+    ("verify", 0x8),
+];
 const FIELD_BITS: u32 = 0x0000_0f00 | 0x0600_0000;
 
 fn has(config: &Config, name: &str) -> bool {
@@ -341,12 +355,17 @@ fn has(config: &Config, name: &str) -> bool {
         .any(|(n, bit)| *n == name && config.opt & bit != 0)
 }
 
-/// The options and whether the file sets them; the debug options only when set.
+/// The options and whether the file sets them; the debug options and `verify` only when set.
 pub(crate) fn option_list(config: &Config) -> Vec<(&'static str, bool)> {
     OPTION_BITS
         .iter()
         .map(|(name, bit)| (*name, config.opt & bit != 0))
-        .filter(|(name, on)| *on || !name.starts_with("debug_"))
+        .chain(
+            EXT_BITS
+                .iter()
+                .map(|(name, bit)| (*name, config.opt_ext & bit != 0)),
+        )
+        .filter(|(name, on)| *on || !(name.starts_with("debug_") || *name == "verify"))
         .collect()
 }
 
@@ -354,6 +373,12 @@ pub(crate) fn option_list(config: &Config) -> Vec<(&'static str, bool)> {
 fn unknown_bits(config: &Config) -> u32 {
     let known = OPTION_BITS.iter().fold(FIELD_BITS, |m, (_, bit)| m | bit);
     config.opt & !known
+}
+
+/// The bits of `Config::opt_ext` that are not options.
+fn unknown_ext_bits(config: &Config) -> u64 {
+    let known = EXT_BITS.iter().fold(0, |m, (_, bit)| m | bit);
+    config.opt_ext & !known
 }
 
 /****************************** MIR ******************************/
@@ -499,6 +524,7 @@ fn kind(ins: &MirInstruction) -> String {
         MirInstruction::SaveArgs { complex: true, .. } => "save_args_complex".into(),
         MirInstruction::Fused { op, .. } => format!("fused {}", snake(&format!("{:?}", op))),
         MirInstruction::IfElse { .. } => "if_else".into(),
+        MirInstruction::Select { .. } => "select".into(),
         MirInstruction::Label { .. } => "label".into(),
         MirInstruction::Branch { .. } => "branch".into(),
         MirInstruction::BranchIf { .. } => "branch_if".into(),
@@ -515,7 +541,7 @@ fn kind(ins: &MirInstruction) -> String {
 }
 
 /// The registers the instruction reads or writes (`Instruction::regs`).
-fn regs(ins: &MirInstruction) -> Vec<Reg> {
+pub(crate) fn regs(ins: &MirInstruction) -> Vec<Reg> {
     match ins {
         MirInstruction::Bi { dst, s1, s2, .. } => vec![*dst, *s1, *s2],
         MirInstruction::Uni { dst, s1, .. } => vec![*dst, *s1],
@@ -543,6 +569,12 @@ fn regs(ins: &MirInstruction) -> Vec<Reg> {
             false_val,
             ..
         } => vec![*dst, *true_val, *false_val],
+        MirInstruction::Select {
+            dst,
+            cond,
+            true_val,
+            false_val,
+        } => vec![*dst, *cond, *true_val, *false_val],
         _ => vec![],
     }
 }

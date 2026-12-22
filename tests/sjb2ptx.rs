@@ -596,6 +596,49 @@ fn real_models_match_the_jit() {
     }
 }
 
+/// `min`, `max` (x86's minsd and maxsd: the second operand for a NaN and for two zeros) and selects as
+/// outputs of their own, at every pair of special values: their bits, the sign of a zero included.
+#[test]
+fn min_max_and_selects_of_special_values() {
+    let d = dir("minmax");
+    let (x, y, z) = (var("x"), var("y"), var("z"));
+    let model: Model = (
+        vec![x.clone(), y.clone(), z.clone()],
+        vec![
+            x.min(&y),
+            x.max(&y),
+            x.lt(&y).ifelse(&z, &x),
+            x.lt(&y).ifelse(&y.le(&z).ifelse(&x, &z), &x.max(&z)),
+        ],
+    );
+    let special = [
+        0.0,
+        -0.0,
+        1.5,
+        -2.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ];
+    let mut pts = Vec::new();
+    for x in special {
+        for y in special {
+            for z in special {
+                pts.push(vec![x, y, z]);
+            }
+        }
+    }
+    for opt_level in [0, 2, 3] {
+        let mut app = compile(&model, config(CompilerType::Native, opt_level, false));
+        save(&app, &d.join("minmax.sjb"));
+        let expected = jit_of(&mut app, &pts);
+        let Some(got) = gpu_and_ssa(&d, "minmax", &pts, 4) else {
+            return;
+        };
+        assert_same(&got, &expected, &pts, &format!("opt level {}", opt_level));
+    }
+}
+
 /// Both layouts, leading dimensions larger than needed, small batches, the device path.
 #[test]
 fn layouts_batches_and_device_pointers() {

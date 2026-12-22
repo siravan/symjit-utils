@@ -277,6 +277,17 @@ impl WasmGenerator {
         self.set_bits(dst);
     }
 
+    // `s1 <op> s2 ? s1 : s2`
+    fn pick(&mut self, dst: Reg, s1: Reg, s2: Reg, op: Op) {
+        self.get(s1);
+        self.get(s2);
+        self.get(s1);
+        self.get(s2);
+        self.op(op);
+        self.op(Op::Select);
+        self.set(dst);
+    }
+
     fn bitwise(&mut self, dst: Reg, s1: Reg, s2: Reg, op: Op) {
         self.get_bits(s1);
         self.get_bits(s2);
@@ -307,6 +318,9 @@ impl WasmGenerator {
                 L_GEN0 + n as u32
             }
             Reg::Static(..) => panic!("passing static registers to codegen"),
+            Reg::Raw(..) => {
+                panic!("a raw register: a machine register of symjit's own kernels (never saved)")
+            }
         }
     }
 
@@ -1194,6 +1208,46 @@ impl Generator for WasmGenerator {
     fn save_used_registers(&mut self, _used: &[Reg]) {}
 
     fn load_used_registers(&mut self, _used: &[Reg]) {}
+
+    // symjit's internal exponent-field operations, which no front end emits (2.31)
+    fn pow2i(&mut self, _dst: Reg, _s1: Reg) {
+        self.unsupported("the operation `pow2i`");
+    }
+
+    fn getexp(&mut self, _dst: Reg, _s1: Reg) {
+        self.unsupported("the operation `getexp`");
+    }
+
+    fn getmant(&mut self, _dst: Reg, _s1: Reg) {
+        self.unsupported("the operation `getmant`");
+    }
+
+    // `s1 < s2 ? s1 : s2`, x86's minsd; not f64.min, whose rules for a NaN and for zeros differ
+    fn min(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        self.pick(dst, s1, s2, Op::F64Lt);
+    }
+
+    // `s1 > s2 ? s1 : s2`, x86's maxsd
+    fn max(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        self.pick(dst, s1, s2, Op::F64Gt);
+    }
+
+    // `cond` is a comparison's mask: all ones or all zeros
+    fn select(&mut self, dst: Reg, cond: Reg, true_val: Reg, false_val: Reg) {
+        if true_val == false_val {
+            self.fmov(dst, true_val);
+            return;
+        }
+
+        // `select` takes its second operand where the condition is zero, so `i64.eqz` (the mask is
+        // false) swaps them
+        self.get(false_val);
+        self.get(true_val);
+        self.get_bits(cond);
+        self.op(Op::I64Eqz);
+        self.op(Op::Select);
+        self.set(dst);
+    }
 
     // (true_val & mask) | (false_val & !mask), mask = Stack[idx] (a comparison result)
     fn ifelse(&mut self, dst: Reg, true_val: Reg, false_val: Reg, idx: u32) {

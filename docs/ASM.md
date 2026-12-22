@@ -123,19 +123,8 @@ For a foreign architecture, use the cross binutils (`aarch64-linux-gnu-as`, ...)
 
 ## Code
 
-- `src/disasm/` is the decoders, moved from symjit's `asm` branch (96fbdb3, never merged into
-  symjit):
-  - `mod.rs`: `listing`, `data_start`;
-  - `riscv.rs`, `arm.rs`, `x86.rs`.
-- Their tests are generated from symjit's encoder tests, which pin each word against an
-  independent assembler:
-
-  ```
-  python3 src/disasm/gen_tests.py riscv|arm|x86 SYMJIT > src/disasm/<arch>_tests.rs
-  ```
-
-  `SYMJIT` is a symjit checkout (default `../stable`). Regenerate the tests when symjit's encoders
-  change. A new instruction then fails the decoder test until the decoder learns it.
+- The decoders are symjit's own (`symjit::disasm`, its feature `disasm`; `src/disasm/` was a copy until
+  2.31.2), so they know every instruction the pinned symjit emits. Their tests are in symjit.
 - `src/asm.rs` loads the input, compiles it for the target and picks the kernel.
 - `tests/sjb2asm.rs` compiles kernels on all three architectures, real and complex, and checks
   that:

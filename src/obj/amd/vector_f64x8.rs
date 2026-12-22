@@ -436,9 +436,14 @@ impl Generator for AmdVectorF64x8Generator {
     }
 
     fn save_args(&mut self, num_args: u8, ultra: bool) {
+        self.save_args_from(0, num_args, ultra)
+    }
+
+    fn save_args_from(&mut self, first: u8, num_args: u8, ultra: bool) {
         save_args_helper(
             &mut self.amd,
             &self.config,
+            first,
             num_args,
             ultra,
             32,
@@ -473,9 +478,14 @@ impl Generator for AmdVectorF64x8Generator {
     }
 
     fn save_args_complex(&mut self, num_args: u8, ultra: bool) {
+        self.save_args_complex_from(0, num_args, ultra)
+    }
+
+    fn save_args_complex_from(&mut self, first: u8, num_args: u8, ultra: bool) {
         save_args_helper(
             &mut self.amd,
             &self.config,
+            first,
             num_args,
             ultra,
             16,
@@ -566,6 +576,24 @@ impl Generator for AmdVectorF64x8Generator {
         self.minus(dst, s1, Reg::Temp);
     }
 
+    // the exponent-field operations (`utils::pow2i`, `getexp`, `getmant`), in place in dst
+    fn pow2i(&mut self, dst: Reg, s1: Reg) {
+        self.amd.vaddqd_label(ϕ(dst), ϕ(s1), "_pow2i_magic_");
+        self.amd.vpsllq_qd(ϕ(dst), ϕ(dst), 52);
+    }
+
+    fn getexp(&mut self, dst: Reg, s1: Reg) {
+        self.amd.vandqd_label(ϕ(dst), ϕ(s1), "_not_minus_zero_");
+        self.amd.vpsrlq_qd(ϕ(dst), ϕ(dst), 52);
+        self.amd.vorqd_label(ϕ(dst), ϕ(dst), "_two52_");
+        self.amd.vsubqd_label(ϕ(dst), ϕ(dst), "_two52_1023_");
+    }
+
+    fn getmant(&mut self, dst: Reg, s1: Reg) {
+        self.amd.vandqd_label(ϕ(dst), ϕ(s1), "_sign_mantissa_");
+        self.amd.vorqd_label(ϕ(dst), ϕ(dst), "_one_");
+    }
+
     fn plus(&mut self, dst: Reg, s1: Reg, s2: Reg) {
         binop!(self, vaddqd, dst, s1, s2);
     }
@@ -646,6 +674,14 @@ impl Generator for AmdVectorF64x8Generator {
 
     fn complex(&mut self, dst: Reg, s1: Reg, _s2: Reg) {
         self.fmov(dst, s1);
+    }
+
+    fn min(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        binop!(self, vminqd, dst, s1, s2);
+    }
+
+    fn max(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        binop!(self, vmaxqd, dst, s1, s2);
     }
 
     fn gt(&mut self, dst: Reg, s1: Reg, s2: Reg) {
@@ -775,19 +811,25 @@ impl Generator for AmdVectorF64x8Generator {
     fn ifelse(&mut self, dst: Reg, true_val: Reg, false_val: Reg, idx: u32) {
         if true_val == false_val {
             self.fmov(dst, true_val);
-        }
-
-        self.load_stack(Reg::Temp, idx);
-        self.amd.vpmovq2m_qd(1, ϕ(Reg::Temp));
-
-        if dst == true_val {
-            self.amd.knotw(1, 1);
-            self.amd.vmovaqd_masked(ϕ(dst), ϕ(false_val), 1, false);
-        } else if dst == false_val {
-            self.amd.vmovaqd_masked(ϕ(dst), ϕ(true_val), 1, false);
         } else {
-            self.amd.vmovaqd(ϕ(dst), ϕ(false_val));
-            self.amd.vmovaqd_masked(ϕ(dst), ϕ(true_val), 1, false);
+            self.load_stack(Reg::Temp, idx);
+            self.select(dst, Reg::Temp, true_val, false_val);
+        }
+    }
+
+    fn select(&mut self, dst: Reg, cond: Reg, true_val: Reg, false_val: Reg) {
+        let (d, c, t, f) = (ϕ(dst), ϕ(cond), ϕ(true_val), ϕ(false_val));
+
+        // the table of `c ? t : f` for the operand `dst` is
+        if t == f {
+            self.fmov(dst, true_val);
+        } else if d == t {
+            self.amd.vpternlogq(d, c, f, 0xe2);
+        } else if d == f {
+            self.amd.vpternlogq(d, c, t, 0xb8);
+        } else {
+            self.fmov(dst, cond);
+            self.amd.vpternlogq(d, t, f, 0xca);
         }
     }
 

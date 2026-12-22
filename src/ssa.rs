@@ -19,7 +19,7 @@
 // symjit's code generators and interpreter cannot run `Static` registers, so an `.ssa` file
 // cannot be loaded as an application: it has its own magic number. Its layout is that of a
 // `.sjb` (`Application::save`) otherwise:
-//   SSA_MAGIC, version (of the program and MIR formats: symjit's `SJB_VERSION`; older ones are
+//   SSA_MAGIC, version (of the program and MIR formats: as symjit's `.sjb` files; older ones are
 //   read too), flags (bit 0: the MIR is the lowered complex MIR), the program (`Program::save`), the MIR (`Mir::save`), the real
 //   locations of a complex model (as `.sjb` files hold them).
 
@@ -28,15 +28,22 @@ use std::io::{Read, Write};
 
 use anyhow::{anyhow, bail, Result};
 use symjit::backend::{Loc, Mir, MirInstruction as Instruction, Reg};
-use symjit::{CompilerType, Config, Program, Storage};
+use symjit::{Application, CompilerType, Config, Program, Storage};
 
 use crate::ptx::{Ptx, PtxOptions};
 use crate::sjb::SavedModel;
 
 /// The first word of an `.ssa` file (a `.sjb` starts with symjit's `Application` magic).
 pub const SSA_MAGIC: usize = 0x5353_4132_7469_6a73;
-/// The version of the program and MIR formats written (symjit's `Application::save`).
-const VERSION: usize = symjit::Application::SJB_VERSION;
+/// The version of the program and MIR formats written, as symjit's `Application::save`: the
+/// newest only for a MIR that needs it (`Select`, `Min`, `Max`), so that older readers read the others.
+fn version_of(mir: &Mir) -> usize {
+    if mir.needs_new_format() {
+        Application::SJB_VERSION
+    } else {
+        Application::SJB_VERSION_BASE
+    }
+}
 /// `flags`: the MIR is the lowered MIR of a complex model.
 const FLAG_LOWERED: usize = 1;
 
@@ -71,6 +78,12 @@ pub(crate) fn operands(ins: &Instruction) -> Result<(Vec<Reg>, Vec<Reg>)> {
             false_val,
             ..
         } => (vec![*true_val, *false_val], vec![*dst]),
+        Select {
+            dst,
+            cond,
+            true_val,
+            false_val,
+        } => (vec![*cond, *true_val, *false_val], vec![*dst]),
         BranchIf { cond, .. } => (vec![*cond], vec![]),
         LoadMath { dst, s1, .. } | LoadConstMath { dst, s1, .. } => (vec![*s1], vec![*dst]),
         ComplexBi {
@@ -186,6 +199,21 @@ fn rewrite(ins: Instruction, mut f: impl FnMut(Reg, bool) -> Reg) -> Instruction
                 cond,
             }
         }
+        Select {
+            dst,
+            cond,
+            true_val,
+            false_val,
+        } => {
+            let cond = f(cond, false);
+            let (true_val, false_val) = (f(true_val, false), f(false_val, false));
+            Select {
+                dst: f(dst, true),
+                cond,
+                true_val,
+                false_val,
+            }
+        }
         BranchIf {
             cond,
             label,
@@ -248,8 +276,10 @@ pub fn to_ssa(mir: &Mir) -> Result<(Mir, SsaStats)> {
         instructions += 1;
         let (reads, writes) = operands(&ins)?;
         for r in reads.iter().chain(&writes) {
-            if let Reg::Static(_) = r {
-                bail!("the MIR is in SSA form already");
+            match r {
+                Reg::Static(_) => bail!("the MIR is in SSA form already"),
+                Reg::Raw(_) => bail!("raw registers (a lowered compressed MIR) have no SSA form"),
+                _ => {}
             }
         }
         for r in reads {
@@ -382,7 +412,7 @@ impl SsaModel {
     /// Writes the `.ssa` file (see the top of this file).
     pub fn write(&self, stream: &mut impl Write) -> Result<()> {
         stream.write_all(&SSA_MAGIC.to_le_bytes())?;
-        stream.write_all(&VERSION.to_le_bytes())?;
+        stream.write_all(&version_of(&self.mir).to_le_bytes())?;
         let flags = if self.config().is_complex() {
             FLAG_LOWERED
         } else {
@@ -407,7 +437,7 @@ impl SsaModel {
         }
         let version = word()?;
         let flags = word()?;
-        if version < 3 {
+        if !(3..=Application::SJB_VERSION).contains(&version) {
             bail!("unknown .ssa version {}", version);
         }
         // the saved configuration replaces this one, except for its (empty) functions

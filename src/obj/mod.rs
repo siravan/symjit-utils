@@ -24,7 +24,7 @@ pub(crate) mod lower;
 
 use anyhow::{anyhow, Result};
 
-use symjit::backend::{Generator, Mir, MirInstruction};
+use symjit::backend::{Generator, GeneratorType, Mir, MirInstruction, Reg};
 use symjit::{Config, Program};
 
 use crate::linker::{header, Arch, Format, HeaderInfo, ObjectBuilder, Relocation, Target};
@@ -108,10 +108,11 @@ impl SavedModel {
         }
         let complex_fast = config.is_complex() && config.fast_complex();
         let mir = if complex_calls {
-            let scratch = prog.builder.stack_size();
+            let scratch = prog.builder.stack_of(original);
             prog.builder.count_stack = Some(scratch + 2);
-            let mir = Complexifier::for_object(&self.reals, config.clone(), scratch as u32)
+            let mut mir = Complexifier::for_object(&self.reals, config.clone(), scratch as u32)
                 .complexify(original)?;
+            mir.count_stack = None; // the program's, with the scratch slots
             if mir.consts.len() > prog.builder.consts.len() {
                 prog.builder.consts = mir.consts.clone();
             }
@@ -291,6 +292,35 @@ fn calls_complex_functions(mir: &Mir, config: &Config) -> bool {
     })
 }
 
+// Refuses a MIR with registers `kind`'s generator cannot encode, as symjit's `Mir::check_gens` (which
+// needs a type symjit does not export): VEX keeps the low 4 bits of a register, so `Gen(14)`, xmm16,
+// would be xmm0. Such MIR is made for AVX-512 kernels (pacrunner's).
+fn check_registers(mir: &Mir, kind: &GeneratorType) -> Result<()> {
+    let count = match kind {
+        GeneratorType::AmdVectorF64x8(_) => 30,
+        GeneratorType::AmdComplex => 12,
+        GeneratorType::ArmScalar(_) | GeneratorType::ArmComplex => 27,
+        _ => 14,
+    };
+    let highest = mir
+        .code
+        .iter()
+        .flat_map(|ins| crate::info::regs(&ins))
+        .filter_map(|r| match r {
+            Reg::Gen(n) => Some(n),
+            _ => None,
+        })
+        .max();
+    match highest {
+        Some(n) if n >= count => Err(anyhow!(
+            "the model uses register Gen({}), and this kernel has Gen(0) to Gen({}) (was it compiled for AVX-512?)",
+            n,
+            count - 1
+        )),
+        _ => Ok(()),
+    }
+}
+
 // compiles `mir` into `generator`, the fast kernel if `idx_ret` is given
 fn compile(
     mir: &Mir,
@@ -298,6 +328,7 @@ fn compile(
     generator: &mut impl Generator,
     idx_ret: Option<i32>,
 ) -> Result<()> {
+    check_registers(mir, &generator.what())?;
     match idx_ret {
         None => prog.builder.compile_from_mir(
             mir,
@@ -356,6 +387,13 @@ pub(crate) mod mir {
 
 pub(crate) mod utils {
     pub use symjit::backend::{align_stack, Reg};
+
+    // the constants of the exponent-field operations, as symjit's `rust/utils.rs` (private)
+    pub const POW2I_MAGIC: u64 = 0x4338_0000_0000_03ff;
+    pub const TWO52: u64 = 0x4330_0000_0000_0000;
+    pub const TWO52_1023: u64 = 0x4330_0000_0000_03ff;
+    pub const SIGN_MANTISSA: u64 = 0x800f_ffff_ffff_ffff;
+    pub const EXPONENT: u64 = 0x7ff0_0000_0000_0000;
 
     #[derive(PartialEq)]
     #[allow(unused)]

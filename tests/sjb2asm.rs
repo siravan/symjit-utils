@@ -246,19 +246,29 @@ fn check_kernels(mut app: Application, arch: &str, name: &str, consts: bool) -> 
     for kernel in kinds(arch) {
         let kind = kernel.name();
         let Ok(code) = asm::kernel(&mut app, *kernel) else {
-            assert!(
-                *kernel != Kernel::Scalar,
-                "{name}: no scalar kernel for {arch}"
-            );
             continue;
         };
         let (bytes, labels) = (code.dumps(), code.labels().to_vec());
-        let listing = disasm::listing(arch, kind, &bytes, &labels, Mode::Asm).unwrap();
+        let listing = disasm::listing(
+            arch,
+            kind,
+            &bytes,
+            &labels,
+            &asm::listing_options(Mode::Asm),
+        )
+        .unwrap();
         check_asm(&listing, arch, kind, consts);
         let d = dir(&format!("{name}-{arch}-{kind}"));
         assembles_to(&listing, arch, kind, &bytes, &d);
 
-        let hex = disasm::listing(arch, kind, &bytes, &labels, Mode::Hex).unwrap();
+        let hex = disasm::listing(
+            arch,
+            kind,
+            &bytes,
+            &labels,
+            &asm::listing_options(Mode::Hex),
+        )
+        .unwrap();
         assert!(hex.contains("\n@data:\n"), "{hex}");
         assert!(hex.contains(&format!("{} bytes", bytes.len())), "{hex}");
         assert!(hex.lines().any(|l| l.starts_with("       0:  ")), "{hex}");
@@ -275,6 +285,7 @@ fn check_kernels(mut app: Application, arch: &str, name: &str, consts: bool) -> 
         assembles_to(&raw, arch, kind, &bytes, &d);
         checked += 1;
     }
+    assert!(checked > 0, "{name}: no kernel for {arch}");
     checked
 }
 
@@ -454,8 +465,22 @@ fn command_line() {
         let mut expected = reloaded(&app, ty);
         let code = asm::kernel(&mut expected, Kernel::Scalar).unwrap();
         let (bytes, labels) = (code.dumps(), code.labels().to_vec());
-        let want = disasm::listing(arch, "scalar", &bytes, &labels, Mode::Hex).unwrap();
-        let want_asm = disasm::listing(arch, "scalar", &bytes, &labels, Mode::Asm).unwrap();
+        let want = disasm::listing(
+            arch,
+            "scalar",
+            &bytes,
+            &labels,
+            &asm::listing_options(Mode::Hex),
+        )
+        .unwrap();
+        let want_asm = disasm::listing(
+            arch,
+            "scalar",
+            &bytes,
+            &labels,
+            &asm::listing_options(Mode::Asm),
+        )
+        .unwrap();
 
         // .sjb and JSON give the same listings as in process: by default (= --hex) the one with
         // addresses and bytes, with --asm the assembler input
@@ -558,14 +583,48 @@ fn sample_kernels() {
     samples(Path::new(&root), &mut files);
     files.sort();
     assert!(!files.is_empty(), "no samples under {root}");
-    let mut checked = 0;
+    let (mut checked, mut refused) = (0, 0);
     for f in &files {
         let bytes = std::fs::read(f).unwrap();
         for (ty, arch) in [("riscv", "riscv64"), ("arm", "aarch64"), ("amd", "x86_64")] {
-            let app = asm::load(&bytes, Some(ty)).unwrap();
+            let mut app = match asm::load(&bytes, Some(ty)) {
+                Ok(app) => app,
+                // a kernel written for AVX-512 (pacrunner's) may use more registers than the
+                // other targets have: symjit refuses it there
+                Err(e) if ty != "amd" && e.to_string().contains("the generators have") => {
+                    refused += 1;
+                    continue;
+                }
+                Err(e) => panic!("{} for {ty}: {e}", f.display()),
+            };
+            // an AVX-512 kernel (registers beyond xmm15) saved without the option for it: no other
+            // x86-64 generator can encode it
+            if ty == "amd" && asm::kernel(&mut app, Kernel::Scalar).is_err() {
+                #[cfg(target_arch = "x86_64")]
+                let avx512 = is_x86_feature_detected!("avx512f");
+                #[cfg(not(target_arch = "x86_64"))]
+                let avx512 = false;
+                if !avx512 {
+                    refused += 1;
+                    continue;
+                }
+                let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                v["program"]["config"]["options"]["enable_simd512"] = true.into();
+                app = asm::load(v.to_string().as_bytes(), Some(ty)).unwrap();
+                assert!(
+                    asm::kernel(&mut app, Kernel::Simd).is_ok(),
+                    "{}",
+                    f.display()
+                );
+            }
             let name = f.display().to_string().replace('/', "_");
             checked += check_kernels(app, arch, &name, false);
         }
     }
-    eprintln!("{} files, {} kernels", files.len(), checked);
+    eprintln!(
+        "{} files, {} kernels ({} targets without enough registers)",
+        files.len(),
+        checked,
+        refused
+    );
 }

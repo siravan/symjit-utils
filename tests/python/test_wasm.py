@@ -314,7 +314,7 @@ class Wasm(unittest.TestCase):
         # a saved function does not hold them
         ext = sp.Function("ext")
         f = compile_func([x, y], [ext(x) + y], defuns={"ext": lambda a: 2 * a + 1})
-        with self.assertRaisesRegex(ValueError, "saved application does not hold"):
+        with self.assertRaisesRegex(ValueError, "saved application does not hold|is not defined"):
             write_wasm(f, os.path.join(self.dir.name, "r.wasm"))
 
     def test_composer(self):

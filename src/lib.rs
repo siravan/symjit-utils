@@ -13,7 +13,7 @@
 
 pub mod asm;
 pub mod bindings;
-pub mod disasm;
+pub use symjit::disasm;
 pub mod info;
 pub mod kernel;
 pub mod linker;

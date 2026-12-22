@@ -39,6 +39,7 @@ fn ϕ(r: Reg) -> u8 {
         Reg::Left => 0,
         Reg::Right => 1,
         Reg::Gen(dst) => dst + 4,
+        Reg::Raw(r) => r,
         Reg::Static(..) => panic!("passing static registers to codegen"),
     }
 }
@@ -394,9 +395,14 @@ impl Generator for AmdComplexGenerator {
     }
 
     fn save_args(&mut self, num_args: u8, ultra: bool) {
+        self.save_args_from(0, num_args, ultra)
+    }
+
+    fn save_args_from(&mut self, first: u8, num_args: u8, ultra: bool) {
         save_args_helper(
             &mut self.amd,
             &self.config,
+            first,
             num_args,
             ultra,
             16,
@@ -553,6 +559,27 @@ impl Generator for AmdComplexGenerator {
         self.minus(dst, s1, Reg::Temp);
     }
 
+    // the exponent-field operations (`utils::pow2i`, `getexp`, `getmant`), in place in dst
+    fn pow2i(&mut self, dst: Reg, s1: Reg) {
+        self.amd.vadddd_label(ϕ(dst), ϕ(s1), "_pow2i_magic_");
+        self.amd.vpsllq_dd(ϕ(dst), ϕ(dst), 52);
+        self.real(dst, dst);
+    }
+
+    fn getexp(&mut self, dst: Reg, s1: Reg) {
+        self.amd.vanddd_label(ϕ(dst), ϕ(s1), "_not_minus_zero_");
+        self.amd.vpsrlq_dd(ϕ(dst), ϕ(dst), 52);
+        self.amd.vordd_label(ϕ(dst), ϕ(dst), "_two52_");
+        self.amd.vsubdd_label(ϕ(dst), ϕ(dst), "_two52_1023_");
+        self.real(dst, dst);
+    }
+
+    fn getmant(&mut self, dst: Reg, s1: Reg) {
+        self.amd.vanddd_label(ϕ(dst), ϕ(s1), "_sign_mantissa_");
+        self.amd.vordd_label(ϕ(dst), ϕ(dst), "_one_");
+        self.real(dst, dst);
+    }
+
     fn plus(&mut self, dst: Reg, s1: Reg, s2: Reg) {
         binop!(self, vadddd, dst, s1, s2);
     }
@@ -691,6 +718,18 @@ impl Generator for AmdComplexGenerator {
         self.amd.vunpckldd(ϕ(dst), ϕ(s1), ϕ(s2));
     }
 
+    fn min(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        // the real parts compared, the complex number taken whole
+        self.lt(Reg::Temp, s1, s2);
+        self.select(dst, Reg::Temp, s1, s2);
+    }
+
+    fn max(&mut self, dst: Reg, s1: Reg, s2: Reg) {
+        // the real parts compared, the complex number taken whole
+        self.lt(Reg::Temp, s2, s1);
+        self.select(dst, Reg::Temp, s1, s2);
+    }
+
     fn gt(&mut self, dst: Reg, s1: Reg, s2: Reg) {
         binop!(self, vcmpnlesd, dst, s1, s2);
         binop!(self, vunpckldd, dst, dst, dst);
@@ -820,17 +859,18 @@ impl Generator for AmdComplexGenerator {
     fn ifelse(&mut self, dst: Reg, true_val: Reg, false_val: Reg, idx: u32) {
         if true_val == false_val {
             self.fmov(dst, true_val);
-        } else if dst != false_val {
-            self.load_stack(Reg::Temp, idx);
-            self.and(dst, Reg::Temp, true_val);
-            self.andnot(Reg::Temp, Reg::Temp, false_val);
-            self.or(dst, dst, Reg::Temp);
         } else {
-            // dst == false_val && dst != true_val
             self.load_stack(Reg::Temp, idx);
-            self.andnot(dst, Reg::Temp, false_val);
-            self.and(Reg::Temp, Reg::Temp, true_val);
-            self.or(dst, dst, Reg::Temp);
+            self.select(dst, Reg::Temp, true_val, false_val);
+        }
+    }
+
+    fn select(&mut self, dst: Reg, cond: Reg, true_val: Reg, false_val: Reg) {
+        if true_val == false_val {
+            self.fmov(dst, true_val);
+        } else {
+            self.amd
+                .vblendvdd(ϕ(dst), ϕ(false_val), ϕ(true_val), ϕ(cond));
         }
     }
 
